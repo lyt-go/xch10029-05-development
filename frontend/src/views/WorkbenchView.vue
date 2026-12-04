@@ -60,6 +60,29 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.detailFields?.length"
+              class="link"
+              type="button"
+              :data-testid="`detail-${row.id}`"
+              @click="toggleDetail(row)"
+            >
+              查看依据
+            </button>
+          </td>
+        </tr>
+        <tr v-if="detailRow" :data-testid="`detail-panel-${detailRow.id}`">
+          <td :colspan="meta.fields.length + 2">
+            <div class="detail-panel">
+              <p v-for="field in meta.detailFields" :key="field" class="detail-line">
+                <strong>{{ field }}：</strong>
+                <span class="detail-value">{{ formatDetail(detailRow[field]) }}</span>
+              </p>
+              <p v-if="submittedReport" class="detail-line" data-testid="reopened-report">
+                <strong>已上报详情（按原出处回读）：</strong>
+                <span class="detail-value">{{ formatDetail(submittedReport) }}</span>
+              </p>
+            </div>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -86,6 +109,27 @@
       </form>
     </div>
 
+    <div v-if="pendingAction" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="confirmAction">
+        <h3>{{ pendingAction.action }} · {{ meta.entity }}</h3>
+        <label v-for="input in pendingAction.inputs" :key="input.field" class="create-field">
+          <span>{{ input.label }}</span>
+          <input
+            v-model="pendingAction.values[input.field]"
+            :data-testid="`action-input-${input.field}`"
+            :placeholder="input.placeholder ?? input.label"
+          />
+        </label>
+        <p class="status-legend">{{ pendingAction.message }}</p>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="pendingAction = null">取消</button>
+          <button class="btn primary" data-testid="confirm-action" type="submit" :disabled="acting">
+            {{ acting ? '提交中…' : '确认执行' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -103,7 +147,7 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { ActionInput, EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -115,6 +159,19 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const acting = ref(false)
+const pendingAction = ref<{
+  action: string
+  row: EntryRow
+  inputs: ActionInput[]
+  values: Record<string, string>
+  message: string
+} | null>(null)
+const detailId = ref<number | null>(null)
+const submittedReport = ref<unknown>(null)
+const detailRow = computed(() =>
+  detailId.value === null ? null : rows.value.find((row) => Number(row.id) === detailId.value) ?? null,
+)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -165,14 +222,59 @@ async function submitCreate() {
   }
 }
 
+function formatDetail(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—'
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value)
+  }
+  return JSON.stringify(value, null, 2)
+}
+
+function toggleDetail(row: EntryRow) {
+  errorMessage.value = ''
+  submittedReport.value = row['已上报快照'] ?? null
+  detailId.value = detailId.value === Number(row.id) ? null : Number(row.id)
+}
+
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  const inputs = meta.actionInputs?.[action]
+  if (inputs?.length) {
+    const values: Record<string, string> = {}
+    for (const input of inputs) {
+      const rowValue = input.rowField ? row[input.rowField] : undefined
+      values[input.field] = String(rowValue ?? input.defaultValue ?? '')
+    }
+    pendingAction.value = {
+      action,
+      row,
+      inputs,
+      values,
+      message: `将按原观测方向落档 ${meta.entity} ${row.id}；采信范围与影像版本随记录保存。`,
+    }
+    return
+  }
+  await submitAction(action, row, {})
+}
+
+async function confirmAction() {
+  if (!pendingAction.value) return
+  const current = pendingAction.value
+  await submitAction(current.action, current.row, current.values)
+}
+
+async function submitAction(action: string, row: EntryRow, values: Record<string, string>) {
+  acting.value = true
+  errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(row.id), action, values)
     if (!result.ok) throw new Error(result.message)
+    pendingAction.value = null
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  } finally {
+    acting.value = false
   }
 }
 
@@ -185,6 +287,9 @@ async function reload() {
     if (current !== requestNumber) return
     rows.value = payload.items
     total.value = payload.total
+    if (detailId.value !== null && !rows.value.some((row) => Number(row.id) === detailId.value)) {
+      detailId.value = null
+    }
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }

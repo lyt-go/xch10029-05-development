@@ -66,6 +66,7 @@ npm run dev
 | 资金拨付 | `fund_allocate` | 资金台账 | 项目名称、资金来源、申请金额 |
 | 无人机巡查 | `drone_survey` | 航拍任务 | 任务区域、飞行路线、拍摄分辨率 |
 | 卫星InSAR | `satellite_insar` | 形变分析 | 分析区域、数据源、形变速率 |
+| 调查形变依据单 | `survey_evidence` | 调查形变依据单 | 依据单编号、调查区域、轨道方向、形变速率、采信界线 |
 | 科普宣传 | `public_education` | 宣传活动 | 活动主题、宣传形式、受众群体 |
 | 值班安排 | `duty_schedule` | 值班记录 | 值班人员、值班时段、值班区域 |
 
